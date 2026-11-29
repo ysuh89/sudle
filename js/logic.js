@@ -154,6 +154,13 @@ function randExpr(L, minNums = 2, bag = OP_BAG, legacy = false) {
 
 function isInt(v) { return v.d === 1n; }
 
+// ver 1: 예전 방식, ver 2: 연산자 고르게, ver 3: + 등호 양쪽을 50% 확률로 뒤집어 좌우 균형
+function genAnswer(ver = 3) {
+  const s = genCore(ver === 1);
+  if (ver >= 3 && RNG() < 0.5) { const [l, r] = s.split('='); return `${r}=${l}`; }
+  return s;
+}
+
 // 너무 뻔한 수식 거르기: 단독 0, ×1 ÷1 ^1 1^ 같은 항등 연산
 function nice(s) {
   const t = tokenize(s.replace('=', '+'));
@@ -167,7 +174,7 @@ function nice(s) {
 // 매 문제마다 꼭 들어갈 연산자를 하나 뽑아서 연산자가 고르게 나오게
 const TARGET_BAG = ['+', '+', '-', '-', '×', '×', '×', '÷', '÷', '÷', '^', '^'];
 // legacy: 2026-11-29(#1) 오늘의 문제를 그대로 유지하기 위한 예전 생성 방식
-function genAnswer(legacy = false) {
+function genCore(legacy) {
   const target = legacy ? null : pick(TARGET_BAG);
   const bag = legacy ? OP_BAG : [...OP_BAG, target, target, target, target];
   for (let tries = 0; tries < 100000; tries++) {
@@ -210,7 +217,9 @@ function mulberry32(a) {
 function hashStr(s) { let h = 2166136261; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
 function genSeeded(seedStr) {
   const old = RNG; RNG = mulberry32(hashStr('sudle:' + seedStr));
-  try { return genAnswer(seedStr < '2026-11-30'); } finally { RNG = old; }
+  // 날짜별 생성 버전: 이미 나간 날의 문제가 바뀌지 않게 고정
+  const ver = seedStr < '2026-11-30' ? 1 : seedStr < '2026-12-01' ? 2 : 3;
+  try { return genAnswer(ver); } finally { RNG = old; }
 }
 
 if (typeof module !== 'undefined') module.exports = { checkEquation, score, genAnswer, genSeeded, evalSide };
