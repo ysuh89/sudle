@@ -100,7 +100,7 @@ main{flex:1;overflow-y:auto;padding-bottom:8px}
 .card ul{padding-left:18px;margin:0 0 12px;color:#cfcad3}
 .card li{margin:4px 0}
 .sw{display:inline-block;width:14px;height:14px;border-radius:4px;vertical-align:-2px;margin-right:4px}
-.toast{position:fixed;left:50%;top:calc(70px + env(safe-area-inset-top));transform:translateX(-50%);background:var(--ink);color:#111;padding:10px 16px;border-radius:12px;font-weight:600;font-size:15px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:20;max-width:90vw;text-align:center}
+.toast{position:fixed;left:50%;bottom:calc(200px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:#111;padding:10px 16px;border-radius:12px;font-weight:600;font-size:15px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:20;max-width:90vw;text-align:center}
 .toast.on{opacity:1}
 .stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:14px 0 6px;text-align:center}
 .stats b{display:block;font:700 26px/1.1 "Chakra Petch",sans-serif}
@@ -157,17 +157,7 @@ button.pill{min-height:36px;cursor:pointer}
         <div class="opts" id="modeOpts">
           <button class="opt" data-v="daily"><b>오늘의 문제 <span id="dailyNo"></span></b><small id="dailySub">하루 한 문제, 모두 같은 수식 · 엄격 · 8번</small></button>
           <button class="opt" data-v="solo"><b>혼자 연습</b><small>랜덤 수식을 혼자 맞혀요</small></button>
-          <button class="opt" data-v="shared"><b>대결 A · 같은 문제 번갈아 풀기</b><small>한 보드에서 한 줄씩 번갈아 추측, 먼저 맞히면 승리</small></button>
-          <button class="opt" data-v="online"><b>온라인 대결</b><small>방 코드로 친구와 대결 · 서로 문제 내기</small></button>
-          <button class="opt" data-v="versus"><b>대결 B · 서로 문제 내기</b><small>상대에게 낼 수식을 몰래 입력하고, 더 적은 횟수로 맞히면 승리</small></button>
-        </div>
-      </div>
-
-      <div class="sec" id="secStrict">
-        <h3>추측 규칙</h3>
-        <div class="opts two" id="strictOpts">
-          <button class="opt" data-v="1"><b>엄격</b><small>성립하는 수식만 입력 가능</small></button>
-          <button class="opt" data-v="0"><b>자유</b><small>아무 9칸이나 입력 가능</small></button>
+          <button class="opt" data-v="online"><b>온라인 대결</b><small>방 코드로 친구와 서로 문제 내고 동시에 풀기</small></button>
         </div>
       </div>
 
@@ -178,14 +168,6 @@ button.pill{min-height:36px;cursor:pointer}
           <button class="opt" data-v="8">8</button>
           <button class="opt" data-v="10">10</button>
           <button class="opt" data-v="12">12</button>
-        </div>
-      </div>
-
-      <div class="sec" id="nameSec">
-        <h3>플레이어 이름</h3>
-        <div class="names">
-          <input id="n1" maxlength="8" value="플레이어 1" aria-label="플레이어 1 이름">
-          <input id="n2" maxlength="8" value="플레이어 2" aria-label="플레이어 2 이름">
         </div>
       </div>
 
