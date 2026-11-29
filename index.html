@@ -113,6 +113,20 @@ main{flex:1;overflow-y:auto;padding-bottom:8px}
 .cd b{color:var(--ink);font:700 18px "Chakra Petch",sans-serif;margin-left:6px}
 .copybox{width:100%;height:150px;border-radius:12px;border:1px solid var(--line);background:#0f0f13;color:var(--ink);padding:10px;font:15px/1.4 system-ui,sans-serif;margin-top:8px}
 .opt .tag{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;background:var(--gold);color:#1a1408;font-size:12px;vertical-align:2px}
+.joinrow{display:grid;grid-template-columns:minmax(0,1fr) 96px;gap:8px}
+.joinrow input,.names.one input{width:100%;height:50px;border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:0 14px;font:16px "IBM Plex Sans KR",sans-serif}
+#codeIn{font:700 22px "Chakra Petch",sans-serif;letter-spacing:.3em;text-transform:uppercase;text-align:center}
+.joinrow .ghost{height:50px}
+.names.one{grid-template-columns:1fr}
+.roomcode{display:grid;grid-template-columns:repeat(4,64px);gap:8px;justify-content:center;margin:8px 0 14px}
+.roomcode .t{font-size:32px;background:#1d1a12;border-color:var(--gold);color:var(--gold)}
+.center{text-align:center}
+.err{color:#ff8a80;text-align:center;margin:12px 0 0}
+.note{color:var(--mute);font-size:14px;text-align:center;margin:14px 0 0}
+.wait{color:var(--mute);text-align:center;margin:6px 0 0}
+.wait i{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--gold);margin-right:8px;animation:blink 1.2s infinite}
+@keyframes blink{50%{opacity:.25}}
+.warn{background:#3a1d1b;color:#ffb4a9;border-radius:12px;padding:10px 12px;font-size:14px;margin:12px 0 0}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 @media(max-height:680px){.k{height:44px}.t{border-radius:6px}}
 </style>
@@ -139,6 +153,7 @@ main{flex:1;overflow-y:auto;padding-bottom:8px}
           <button class="opt" data-v="daily"><b>오늘의 문제 <span id="dailyNo"></span></b><small id="dailySub">하루 한 문제, 모두 같은 수식 · 엄격 · 8번</small></button>
           <button class="opt" data-v="solo"><b>혼자 연습</b><small>랜덤 수식을 혼자 맞혀요</small></button>
           <button class="opt" data-v="shared"><b>대결 A · 같은 문제 번갈아 풀기</b><small>한 보드에서 한 줄씩 번갈아 추측, 먼저 맞히면 승리</small></button>
+          <button class="opt" data-v="online"><b>온라인 대결</b><small>방 코드로 친구와 대결 · 서로 문제 내기</small></button>
           <button class="opt" data-v="versus"><b>대결 B · 서로 문제 내기</b><small>상대에게 낼 수식을 몰래 입력하고, 더 적은 횟수로 맞히면 승리</small></button>
         </div>
       </div>
@@ -170,6 +185,11 @@ main{flex:1;overflow-y:auto;padding-bottom:8px}
       </div>
 
       <button class="cta" id="startBtn">시작하기</button>
+    </section>
+
+    <section class="screen" id="lobby">
+      <div class="hero"><h2>온라인 대결</h2><p>서로 문제를 내고, 더 적은 횟수로 맞히면 이겨요</p></div>
+      <div id="lobbyBody"></div>
     </section>
 
     <section class="screen" id="game">
