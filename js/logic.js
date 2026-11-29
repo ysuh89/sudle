@@ -108,7 +108,7 @@ const rnd = n => Math.floor(RNG() * n);
 const pick = a => a[rnd(a.length)];
 const OP_BAG = ['+', '+', '+', '-', '-', '-', '×', '×', '×', '÷', '÷', '^'];
 
-function randExpr(L, minNums = 2) {
+function randExpr(L, minNums = 2, bag = OP_BAG, legacy = false) {
   for (let t = 0; t < 100; t++) {
     const maxK = Math.floor((L + 1) / 2);
     const minK = Math.max(minNums, Math.ceil((L + 1) / 4));
@@ -127,8 +127,24 @@ function randExpr(L, minNums = 2) {
     });
     let s = nums[0];
     for (let i = 1; i < k; i++) {
-      let op = pick(OP_BAG);
-      if (op === '^' && (nums[i].length > 1 || s.endsWith('^') )) op = pick(['+', '-', '×']);
+      let op = pick(bag);
+      if (legacy) {
+        if (op === '^' && (nums[i].length > 1 || s.endsWith('^'))) op = pick(['+', '-', '×']);
+        s += op + nums[i]; continue;
+      }
+      if (op === '^') {
+        // 지수는 한 자리 밑 + 작은 지수(2~3) 위주로 만들어 길이에 맞게
+        const prev = s.match(/(\d+)$/)[1];
+        if (prev.length > 1 || s.endsWith('^') || /\^\d+$/.test(s)) op = pick(['+', '-', '×']);
+        else { s += '^' + (nums[i].length === 1 ? String(2 + rnd(2)) : nums[i]); continue; }
+      }
+      if (op === '÷') {
+        // 나누어떨어지게: 앞 숫자의 약수 중 하나로 나누기
+        const prev = +s.match(/(\d+)$/)[1];
+        const divs = [];
+        for (let d = 2; d < 1000; d++) if (prev % d === 0 && d !== prev && String(d).length === nums[i].length) divs.push(d);
+        if (divs.length) { s += '÷' + pick(divs); continue; }
+      }
       s += op + nums[i];
     }
     return s;
@@ -148,31 +164,37 @@ function nice(s) {
   return true;
 }
 
-function genAnswer() {
+// 매 문제마다 꼭 들어갈 연산자를 하나 뽑아서 연산자가 고르게 나오게
+const TARGET_BAG = ['+', '+', '-', '-', '×', '×', '×', '÷', '÷', '÷', '^', '^'];
+// legacy: 2026-11-29(#1) 오늘의 문제를 그대로 유지하기 위한 예전 생성 방식
+function genAnswer(legacy = false) {
+  const target = legacy ? null : pick(TARGET_BAG);
+  const bag = legacy ? OP_BAG : [...OP_BAG, target, target, target, target];
   for (let tries = 0; tries < 100000; tries++) {
+    const want = !legacy && tries < 60000 ? target : null;
     if (RNG() < 0.7) {
       const n = pick([1, 2, 2, 3, 3]);
-      const e = randExpr(LEN - 1 - n);
+      const e = randExpr(LEN - 1 - n, 2, bag, legacy);
       if (!e) continue;
       let v;
       try { v = evalSide(e); } catch { continue; }
       if (!isInt(v) || v.n < 0n || String(v.n).length !== n) continue;
       const s = RNG() < 0.25 ? `${v.n}=${e}` : `${e}=${v.n}`;
-      if (nice(s) && checkEquation(s).ok) return s;
+      if ((!want || s.includes(want)) && nice(s) && checkEquation(s).ok) return s;
     } else {
       const a = pick([3, 4, 5]);
-      const e1 = randExpr(a);
+      const e1 = randExpr(a, 2, bag, legacy);
       if (!e1) continue;
       let v1;
       try { v1 = evalSide(e1); } catch { continue; }
       for (let j = 0; j < 400; j++) {
-        const e2 = randExpr(LEN - 1 - a);
+        const e2 = randExpr(LEN - 1 - a, 2, bag, legacy);
         if (!e2 || e2 === e1) continue;
         try {
           const v2 = evalSide(e2);
           if (v1.n === v2.n && v1.d === v2.d) {
             const s = `${e1}=${e2}`;
-            if (nice(s) && checkEquation(s).ok) return s;
+            if ((!want || s.includes(want)) && nice(s) && checkEquation(s).ok) return s;
           }
         } catch {}
       }
@@ -188,7 +210,7 @@ function mulberry32(a) {
 function hashStr(s) { let h = 2166136261; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
 function genSeeded(seedStr) {
   const old = RNG; RNG = mulberry32(hashStr('sudle:' + seedStr));
-  try { return genAnswer(); } finally { RNG = old; }
+  try { return genAnswer(seedStr < '2026-11-30'); } finally { RNG = old; }
 }
 
 if (typeof module !== 'undefined') module.exports = { checkEquation, score, genAnswer, genSeeded, evalSide };

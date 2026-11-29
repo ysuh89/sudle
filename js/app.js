@@ -76,8 +76,8 @@ function start() {
   if (S.mode === 'online') { goLobby(); return; }
   if (S.mode === 'daily') {
     const day = today();
-    const b = newBoard(genSeeded(day.d));
     const sv = ls.get('sudle-daily', {});
+    const b = newBoard(sv.d === day.d && sv.a ? sv.a : genSeeded(day.d));
     let done = false;
     if (sv.d === day.d && Array.isArray(sv.rows)) {
       b.rows = sv.rows.map(r => ({ g: r.g, c: score(r.g, b.answer), p: 0 }));
@@ -152,7 +152,7 @@ function submitGuess() {
 
   if (G.mode === 'daily') {
     const done = b.solved || b.out;
-    ls.set('sudle-daily', { d: G.day.d, rows: b.rows.map(r => ({ g: r.g })), done, solved: b.solved });
+    ls.set('sudle-daily', { d: G.day.d, a: b.answer, rows: b.rows.map(r => ({ g: r.g })), done, solved: b.solved });
     if (done) recordStats(b);
   }
   if (G.mode === 'solo' || G.mode === 'daily') {
