@@ -127,6 +127,11 @@ main{flex:1;overflow-y:auto;padding-bottom:8px}
 .wait i{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--gold);margin-right:8px;animation:blink 1.2s infinite}
 @keyframes blink{50%{opacity:.25}}
 .warn{background:#3a1d1b;color:#ffb4a9;border-radius:12px;padding:10px 12px;font-size:14px;margin:12px 0 0}
+.timer{position:relative;height:22px;max-width:440px;margin:-2px auto 8px;background:#1d1d23;border-radius:11px;overflow:hidden}
+.timer i{display:block;height:100%;background:linear-gradient(90deg,#8a6d2a,var(--gold));transition:width .25s linear}
+.timer.low i{background:var(--r)}
+.timer span{position:absolute;inset:0;display:grid;place-items:center;font:700 13px "Chakra Petch",sans-serif;color:var(--ink)}
+button.pill{min-height:36px;cursor:pointer}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 @media(max-height:680px){.k{height:44px}.t{border-radius:6px}}
 </style>
@@ -194,6 +199,7 @@ main{flex:1;overflow-y:auto;padding-bottom:8px}
 
     <section class="screen" id="game">
       <div class="status" id="status"></div>
+      <div class="timer" id="timer" style="visibility:hidden"><i></i><span></span></div>
       <div class="turn" id="turn"></div>
       <div class="board" id="board"></div>
       <div class="tools" id="tools"></div>

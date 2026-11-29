@@ -117,7 +117,10 @@ function curSet(v) { if (G.phase === 'setup') G.setupCur = v; else board().cur =
 
 function press(k) {
   if (!G || G.over || $('ov').classList.contains('on')) return;
-  if (G.mode === 'online' && (G.phase === 'setup' ? G.myReady : (G.turn !== G.me || G.pending))) return;
+  if (G.mode === 'online') {
+    if (G.phase === 'setup' ? G.myReady : (G.pending || isDone(G.boards[G.me]))) return;
+    if (G.phase === 'play' && G.view !== G.me) { G.view = G.me; render(); }
+  }
   const cur = curGet();
   if (k === 'DEL') { curSet([...cur].slice(0, -1).join('')); render(); return; }
   if (k === 'ENT') { G.phase === 'setup' ? submitSecret() : submitGuess(); return; }
@@ -391,7 +394,7 @@ function help() {
     <li><b>오늘의 문제</b>: 매일 자정(한국 시간) 모두에게 같은 수식이 나와요. 엄격 규칙, 8번.</li>
     <li><b>엄격</b>: 성립하는 수식만 추측 가능 · <b>자유</b>: 아무 9칸이나 가능</li>
     <li><b>대결 A</b>: 한 보드에서 번갈아 한 줄씩. 먼저 맞히면 승리.</li>
-    <li><b>온라인 대결</b>: 방을 만들고 코드나 링크를 보내면 친구와 원격으로 대결 B 방식으로 겨뤄요. 정답은 낸 사람 폰에만 있고 판정도 그 폰에서 해요.</li>
+    <li><b>온라인 대결</b>: 방 코드나 링크로 친구와 서로 문제를 내고 <b>동시에</b> 풀어요. 추측마다 1분 제한(넘기면 기회 1번 소모), 문제 내기도 1분. 적은 횟수로 맞힌 사람이 이기고, 같으면 더 빨리 낸 사람이 이겨요. 위쪽 버튼으로 상대 보드를 볼 수 있어요.</li>
     <li><b>대결 B</b>: 서로 문제를 내고 번갈아 풀어요. 더 적은 횟수로 맞히면 승리, 같은 라운드에 둘 다 맞히면 무승부.</li>
   </ul>
   <button class="cta" id="ovClose">닫기</button>`);
@@ -464,7 +467,7 @@ function lobbyChoose(prefill = '', err = '') {
       <div class="joinrow"><input id="codeIn" maxlength="4" autocomplete="off" autocapitalize="characters" placeholder="ABCD" value="${esc(prefill)}" aria-label="방 코드"><button class="ghost" id="joinBtn">입장</button></div>
     </div>
     ${err ? `<p class="err">${esc(err)}</p>` : ''}
-    <p class="note">방을 만든 사람의 설정(${S.strict ? '엄격' : '자유'} · ${S.tries}번)으로 진행돼요. 방장이 먼저 추측해요.</p>`;
+    <p class="note">방을 만든 사람의 설정(${S.strict ? '엄격' : '자유'} · ${S.tries}번)으로 진행돼요. 둘이 동시에 풀고, 추측마다 1분 제한이 있어요.</p>`;
   const saveName = () => { S.myName = $('myName').value.trim(); saveS(); };
   $('myName').onchange = saveName;
   $('mkRoom').onclick = () => { saveName(); createRoom(); };
@@ -556,84 +559,151 @@ function onPresence(ch) {
   }
 }
 
+/* ---------- 온라인: 동시 진행 + 1분 제한 ---------- */
+const TURN_MS = 60000;
+let tickTimer = null;
+
 function freshOnline(round) {
   const me = ON.host ? 0 : 1;
   G = {
     mode: 'online', me, round, phase: 'setup', setupCur: '', mask: true, mySecret: null, myReady: false, oppReady: false,
-    boards: [newBoard(null), newBoard(null)], turn: 0, over: false, pending: null, oppOnline: true,
-    cfg: ON.host ? { strict: S.strict, tries: S.tries } : ON.settings, winner: null, cheat: false, rematch: [false, false], showing: false
+    boards: [newBoard(null), newBoard(null)], turn: me, view: me, over: false, pending: null, oppOnline: true,
+    cfg: ON.host ? { strict: S.strict, tries: S.tries } : ON.settings, winner: null, reason: '', cheat: false,
+    rematch: [false, false], showing: false, viewAll: false,
+    deadline: Date.now() + TURN_MS, startAt: 0
   };
   names = me === 0 ? [ON.name, ON.opp.name] : [ON.opp.name, ON.name];
+  startTick();
 }
 function beginOnline() {
   clearTimeout(ON.joinTimer);
   freshOnline(1);
   goGame();
-  toast(`${ON.opp.name}와 연결됐어요`);
+  toast(`${ON.opp.name}와 연결됐어요. 1분 안에 문제를 내세요`);
   sendState();
 }
 const OPP = () => 1 - G.me;
+const isDone = b => b.solved || b.out;
+
+/* 타이머 */
+function startTick() {
+  clearInterval(tickTimer);
+  tickTimer = setInterval(tick, 250);
+}
+function tick() {
+  if (!G || G.mode !== 'online' || G.over) { clearInterval(tickTimer); paintTimer(); return; }
+  paintTimer();
+  if (!G.deadline || Date.now() < G.deadline) return;
+  if (G.phase === 'setup' && !G.myReady) {
+    toast('시간이 지나 랜덤 수식으로 냈어요');
+    onlineSecret(genAnswer());
+  } else if (G.phase === 'play' && !G.pending && !isDone(G.boards[G.me])) {
+    toast('시간 초과! 기회 1번이 사라졌어요');
+    G.boards[G.me].cur = '';
+    sendGuess('');
+  }
+}
+function paintTimer() {
+  const el = $('timer'); if (!el) return;
+  const active = G && G.mode === 'online' && !G.over && G.deadline &&
+    ((G.phase === 'setup' && !G.myReady) || (G.phase === 'play' && !G.pending && !isDone(G.boards[G.me])));
+  if (!active) { el.style.visibility = 'hidden'; return; }
+  const left = Math.max(0, G.deadline - Date.now());
+  el.style.visibility = '';
+  el.classList.toggle('low', left < 10000);
+  el.querySelector('i').style.width = `${left / TURN_MS * 100}%`;
+  el.querySelector('span').textContent = `${Math.ceil(left / 1000)}초`;
+}
 
 function onlineSecret(s) {
-  G.mySecret = s; G.boards[OPP()].answer = s; G.myReady = true; G.setupCur = '';
+  G.mySecret = s; G.boards[OPP()].answer = s; G.myReady = true; G.setupCur = ''; G.deadline = null;
   send({ t: 'ready' });
   maybePlay(); render();
 }
 function maybePlay() {
   if (G.phase === 'setup' && G.myReady && G.oppReady) {
-    G.phase = 'play'; G.turn = 0; render();
-    toast(G.me === 0 ? '내 차례부터 시작해요' : `${names[0]} 차례부터 시작해요`);
+    G.phase = 'play'; G.startAt = Date.now(); G.deadline = G.startAt + TURN_MS; G.view = G.me;
+    render(); toast('시작! 둘이 동시에 풀어요');
   }
 }
 function onlineGuess(s) {
-  G.pending = s;
-  send({ t: 'guess', n: G.boards[G.me].rows.length, g: s });
-  render();
-  setTimeout(() => { if (G && G.pending === s) send({ t: 'guess', n: G.boards[G.me].rows.length, g: s }); }, 4000);
+  sendGuess(s);
 }
-function markDone(b) {
-  if (b.rows.length && b.rows[b.rows.length - 1].c.every(x => x === 'g')) b.solved = true;
+function sendGuess(g) {
+  const n = G.boards[G.me].rows.length, ms = Date.now() - G.startAt;
+  G.pending = { g, ms }; G.deadline = null; G.boards[G.me].cur = g;
+  send({ t: 'guess', n, g, ms });
+  render();
+  const retry = () => setTimeout(() => {
+    if (G && G.mode === 'online' && G.pending && G.pending.g === g && G.boards[G.me].rows.length === n) {
+      send({ t: 'guess', n, g, ms }); retry();
+    }
+  }, 4000);
+  retry();
+}
+function addRow(b, g, c, p, ms) {
+  b.rows.push({ g, c, p, ms, skip: g === '' }); b.anim = b.rows.length - 1;
+  if (c.every(x => x === 'g')) { b.solved = true; b.solvedMs = ms; }
   else if (b.rows.length >= T()) b.out = true;
 }
-function onGuess(n, g) {
-  if (G.phase !== 'play' || !G.mySecret || typeof g !== 'string' || [...g].length !== LEN) return;
+function onGuess(n, g, ms) {
+  if (G.phase !== 'play' || !G.mySecret || typeof g !== 'string' || (g !== '' && [...g].length !== LEN)) return;
   const ob = G.boards[OPP()];
   if (n < ob.rows.length) { send({ t: 'result', n, c: ob.rows[n].c }); return; }
-  if (n !== ob.rows.length || ob.solved || ob.out) return;
-  const c = score(g, G.mySecret);
-  ob.rows.push({ g, c, p: OPP() }); ob.anim = n; markDone(ob);
+  if (n !== ob.rows.length || isDone(ob)) return;
+  const c = g === '' ? Array(LEN).fill('r') : score(g, G.mySecret);
+  addRow(ob, g, c, OPP(), +ms || 0);
   send({ t: 'result', n, c });
-  afterMove(OPP());
+  if (ob.solved && G.view === G.me) toast(`${names[OPP()]}가 ${ob.rows.length}번 만에 맞혔어요!`);
+  render(); decide();
 }
 function onResult(n, c) {
   const b = G.boards[G.me];
   if (!G.pending || n !== b.rows.length || !Array.isArray(c)) return;
-  b.rows.push({ g: G.pending, c, p: G.me }); b.anim = n; b.cur = ''; G.pending = null; markDone(b);
-  afterMove(G.me);
+  const { g, ms } = G.pending;
+  G.pending = null; b.cur = '';
+  addRow(b, g, c, G.me, ms);
+  G.deadline = isDone(b) ? null : Date.now() + TURN_MS;
+  if (isDone(b) && !G.over) setTimeout(() => { if (G && !G.over && decideResult() == null) toast(b.solved ? '정답! 상대 결과를 기다리는 중이에요' : '기회를 모두 썼어요. 상대 결과를 기다리는 중이에요'); }, 900);
+  render(); decide();
 }
-function afterMove(p) {
-  render();
+
+/* 승패: 적은 횟수 우선, 같으면 먼저 낸 사람 */
+function decideResult() {
   const [a, b] = G.boards;
-  if (p === 0 && !(b.solved || b.out)) {
-    setTimeout(() => { if (!G || G.mode !== 'online' || G.over) return; G.turn = 1; render(); if (a.solved) toast(`${names[0]} 정답! ${names[1]}에게 같은 횟수의 기회가 남아 있어요`); }, 700);
-  } else setTimeout(() => { if (G && G.mode === 'online' && !G.over) endRound(); }, 700);
+  if (a.solved && b.solved) {
+    if (a.rows.length !== b.rows.length) return { w: a.rows.length < b.rows.length ? 0 : 1, why: 'count' };
+    if (a.solvedMs !== b.solvedMs) return { w: a.solvedMs < b.solvedMs ? 0 : 1, why: 'time' };
+    return { w: 'draw' };
+  }
+  if (a.solved && (b.out || b.rows.length >= a.rows.length)) return { w: 0, why: b.solved ? 'count' : b.out ? 'out' : 'count' };
+  if (b.solved && (a.out || a.rows.length >= b.rows.length)) return { w: 1, why: a.out ? 'out' : 'count' };
+  if (a.out && b.out) return { w: 'draw' };
+  return null;
 }
+function decide() {
+  if (G.over) return;
+  const r = decideResult(); if (!r) return;
+  G.winner = r.w; G.reason = r.why || '';
+  setTimeout(() => { if (G && G.mode === 'online' && !G.over) finishOnline(); }, 800);
+}
+
 function sendState() {
   if (!G || G.mode !== 'online') return;
-  const mine = G.boards[G.me].rows.map(r => r.g);
+  const mine = G.boards[G.me].rows.map(r => ({ g: r.g, ms: r.ms }));
   send({ t: 'state', ready: G.myReady, guesses: G.pending ? [...mine, G.pending] : mine, results: G.boards[OPP()].rows.map(r => r.c), s: G.over ? G.mySecret : undefined });
 }
 function onMsg(p) {
   if (!G || G.mode !== 'online' || !p || p.from !== ON.opp?.id || p.r !== G.round) return;
   switch (p.t) {
     case 'ready': G.oppReady = true; maybePlay(); render(); break;
-    case 'guess': onGuess(p.n, p.g); break;
+    case 'guess': onGuess(p.n, p.g, p.ms); break;
     case 'result': onResult(p.n, p.c); break;
     case 'reveal': onReveal(p.s); break;
     case 'state':
       if (p.ready && !G.oppReady) { G.oppReady = true; maybePlay(); }
       (p.results || []).forEach((c, i) => onResult(i, c));
-      (p.guesses || []).forEach((g, i) => onGuess(i, g));
+      (p.guesses || []).forEach((x, i) => onGuess(i, x.g, x.ms));
       if (p.s) onReveal(p.s);
       render(); break;
     case 'rematch': G.rematch[OPP()] = true; if (!G.rematch[G.me]) toast(`${ON.opp.name}가 한 판 더 하고 싶어해요`); maybeRematch(); break;
@@ -644,26 +714,31 @@ function onReveal(s) {
   const b = G.boards[G.me];
   if (b.answer || typeof s !== 'string') return;
   b.answer = s;
-  G.cheat = !checkEquation(s).ok || b.rows.some(r => score(r.g, s).join('') !== r.c.join(''));
+  G.cheat = !checkEquation(s).ok || b.rows.some(r => !r.skip && score(r.g, s).join('') !== r.c.join(''));
   if (G.showing) showOnlineResult();
 }
 function finishOnline() {
-  G.over = true; render();
+  G.over = true; G.deadline = null; render();
   send({ t: 'reveal', s: G.mySecret });
-  setTimeout(showOnlineResult, 750);
+  setTimeout(showOnlineResult, 300);
 }
+const secs = ms => `${Math.round(ms / 1000)}초`;
 function showOnlineResult() {
   if (!G || G.mode !== 'online') return;
   G.showing = true;
-  const me = G.me, op = OPP(), mb = G.boards[me], w = G.winner;
+  const me = G.me, op = OPP(), mb = G.boards[me], obd = G.boards[op], w = G.winner;
   const title = w === 'draw' ? '무승부' : w === me ? '승리!' : '패배';
-  const sub = w === 'draw' ? (mb.solved ? `둘 다 ${mb.rows.length}번 만에 맞혔어요.` : '둘 다 기회를 모두 썼어요.')
-    : w === me ? `${mb.rows.length}번 만에 맞혔어요.` : `${esc(names[op])}가 ${G.boards[op].rows.length}번 만에 맞혔어요.`;
+  let sub;
+  if (w === 'draw') sub = mb.solved ? `둘 다 ${mb.rows.length}번 만에, 같은 시간에 맞혔어요.` : '둘 다 기회를 모두 썼어요.';
+  else {
+    const wb = G.boards[w], who = w === me ? '내가' : `${esc(names[op])}가`;
+    sub = `${who} ${wb.rows.length}번 만에 맞혔어요` + (G.reason === 'time' ? ` · 같은 횟수지만 ${secs(wb.solvedMs)}로 더 빨랐어요.` : '.');
+  }
   const theirs = mb.answer ? `<div class="board">${ansRow(mb.answer)}</div>` : '<p class="wait"><i></i>상대 정답을 받는 중</p>';
   const waitingRematch = G.rematch[me] && !G.rematch[op];
   openOv(`<h2>${title}</h2><p>${sub}</p>
-    <div class="cap">${esc(names[op])}가 낸 문제</div>${theirs}
-    <div class="cap">내가 낸 문제</div><div class="board">${ansRow(G.mySecret)}</div>
+    <div class="cap">${esc(names[op])}가 낸 문제 · 내 기록 ${mb.solved ? `${mb.rows.length}번, ${secs(mb.solvedMs)}` : `${mb.rows.length}번 시도, 못 맞힘`}</div>${theirs}
+    <div class="cap">내가 낸 문제 · ${esc(names[op])} 기록 ${obd.solved ? `${obd.rows.length}번, ${secs(obd.solvedMs)}` : `${obd.rows.length}번 시도, 못 맞힘`}</div><div class="board">${ansRow(G.mySecret)}</div>
     ${G.cheat ? '<div class="warn">상대가 보낸 판정이 정답과 맞지 않아요. 판정이 조작됐을 수 있어요.</div>' : ''}
     <button class="cta" id="rematchBtn" ${waitingRematch ? 'disabled style="opacity:.6"' : ''}>${waitingRematch ? '상대 수락 기다리는 중' : G.rematch[op] ? '한 판 더 (상대 대기 중)' : '한 판 더'}</button>
     <button class="ghost" id="leaveBtn">나가기</button>
@@ -673,26 +748,28 @@ function showOnlineResult() {
     G.rematch[me] = true; send({ t: 'rematch' }); maybeRematch(); if (G.showing) showOnlineResult();
   };
   $('leaveBtn').onclick = () => leaveOnline(false);
-  $('viewB').onclick = () => { G.showing = false; closeOv(); G.viewAll = true; render(); };
+  $('viewB').onclick = () => { G.showing = false; closeOv(); render(); };
 }
 function maybeRematch() {
   if (G.rematch[0] && G.rematch[1]) {
-    closeOv(); freshOnline(G.round + 1); render(); toast('새 판 시작! 문제를 입력하세요');
+    closeOv(); freshOnline(G.round + 1); render(); toast('새 판 시작! 1분 안에 문제를 내세요');
   } else if (G.showing) showOnlineResult();
 }
 
 function renderOnline(st, tn, bd, tl) {
   const me = G.me, op = OPP(), play = G.phase === 'play';
   const pill = i => {
-    const x = G.boards[i];
-    return `<span class="pill${play && G.turn === i && !G.over ? ' on' : ''}" style="color:${play && G.turn === i && !G.over ? PC[i] : 'inherit'}"><span class="d" style="background:${PC[i]}"></span>${esc(names[i])}${i === me ? ' (나)' : ''}${play ? ` ${x.rows.length}/${T()}` : ''}${x.solved ? ' ✓' : x.out ? ' ✕' : ''}</span>`;
+    const x = G.boards[i], on = play && G.view === i;
+    const mark = x.solved ? ' ✓' : x.out ? ' ✕' : '';
+    return `<button class="pill${on ? ' on' : ''}" data-view="${i}" style="color:${on ? PC[i] : 'inherit'}"><span class="d" style="background:${PC[i]}"></span>${i === me ? '내 보드' : esc(names[i])}${play ? ` ${x.rows.length}/${T()}${mark}` : ''}</button>`;
   };
-  st.innerHTML = pill(0) + pill(1) + (G.oppOnline ? '' : '<span class="pill" style="color:#ff8a80">상대 연결 끊김</span>');
+  st.innerHTML = pill(me) + pill(op) + (G.oppOnline ? '' : '<span class="pill" style="color:#ff8a80">상대 연결 끊김</span>');
+  st.querySelectorAll('[data-view]').forEach(b => b.onclick = () => { if (G.phase === 'play') { G.view = +b.dataset.view; render(); } });
   tl.innerHTML = '';
   if (G.phase === 'setup') {
     if (!G.myReady) {
       tn.textContent = `${names[op]}에게 낼 수식을 입력하세요`;
-      bd.innerHTML = rowHtml(G.setupCur, null, { cur: true, mask: G.mask }) + `<p class="note" style="margin-top:10px">성립하는 수식만 낼 수 있어요 · ${STRICT() ? '엄격' : '자유'} · ${T()}번</p>`;
+      bd.innerHTML = rowHtml(G.setupCur, null, { cur: true, mask: G.mask }) + `<p class="note" style="margin-top:10px">성립하는 수식만 낼 수 있어요 · ${STRICT() ? '엄격' : '자유'} · ${T()}번 · 추측마다 1분</p>`;
       tl.innerHTML = `<button id="maskBtn">${G.mask ? '보기' : '숨기기'}</button><button id="randBtn">랜덤 수식</button>`;
       $('randBtn').onclick = () => { G.setupCur = genAnswer(); G.mask = true; render(); toast('랜덤 수식을 넣었어요. 보기로 확인할 수 있어요'); };
     } else {
@@ -701,26 +778,26 @@ function renderOnline(st, tn, bd, tl) {
       tl.innerHTML = `<button id="maskBtn">${G.mask ? '보기' : '숨기기'}</button>`;
     }
     $('maskBtn').onclick = () => { G.mask = !G.mask; render(); };
-    paintKeys([]);
+    paintKeys([]); paintTimer();
     return;
   }
-  if (G.over && G.viewAll) {
-    tn.textContent = '';
-    bd.innerHTML = [me, op].map(i => `<div class="cap" style="color:var(--mute);font-size:13px;margin-top:8px">${i === me ? '내 추측' : `${esc(names[op])}의 추측`}</div>` + boardHtml(G.boards[i], false, false)).join('');
-  } else {
-    const b = G.boards[G.turn];
-    tn.innerHTML = G.over ? '' : G.turn === me
-      ? (G.pending ? '<span class="wait"><i></i>판정 기다리는 중</span>' : `<span style="color:${PC[me]}">내 차례</span> · ${esc(names[op])}의 문제`)
-      : `<span style="color:${PC[op]}">${esc(names[op])}</span> 차례 · 내 문제를 푸는 중`;
-    bd.innerHTML = boardHtml(b, !G.over && G.turn === me, false);
-  }
+  const v = G.view, b = G.boards[v], mine = v === me;
+  if (G.over) tn.textContent = mine ? '내 추측' : `${names[op]}의 추측`;
+  else if (mine) tn.innerHTML = G.pending ? '<span class="wait"><i></i>판정 기다리는 중</span>'
+    : isDone(b) ? '<span class="wait"><i></i>상대 결과를 기다리는 중</span>'
+    : `<span style="color:${PC[me]}">내 보드</span> · ${esc(names[op])}의 문제`;
+  else tn.innerHTML = `<span style="color:${PC[op]}">${esc(names[op])}</span>의 보드 · 내 문제를 푸는 중`;
+  bd.innerHTML = boardHtml(b, mine && !G.over && !isDone(b), false).replace(/<div class="t r( rev)?"( style="[^"]*")?><\/div>/g, '<div class="t r$1"$2>·</div>');
   if (G.over) {
     tl.innerHTML = '<button id="resBtn">결과 보기</button>';
-    $('resBtn').onclick = () => { G.viewAll = false; showOnlineResult(); };
+    $('resBtn').onclick = showOnlineResult;
   }
-  paintKeys(G.boards[me].rows);
+  paintKeys(G.boards[me].rows.filter(r => !r.skip));
+  paintTimer();
   const cur = bd.querySelector('.row.cur'); if (cur) cur.scrollIntoView({ block: 'nearest' });
 }
+
+window.addEventListener('pagehide', () => { if (ON.ch) { send({ t: 'bye' }); leaveChannel(); } });
 
 /* 링크로 들어온 경우: #ABCD */
 {
