@@ -390,7 +390,7 @@ function help() {
     <li><span class="sw" style="background:var(--g)"></span>자리와 문자 모두 맞음 <span class="sw" style="background:var(--y);margin-left:8px"></span>다른 자리에 있음 <span class="sw" style="background:var(--r);margin-left:8px"></span>없음</li>
     <li>같은 문자가 여러 번 나오면 정답에 있는 개수만큼만 초록·노랑으로 표시돼요.</li>
     <li><b>오늘의 문제</b>: 매일 자정(한국 시간) 모두에게 같은 수식이 나와요. 8번.</li>
-    <li><b>온라인 대결</b>: 서로 문제를 1분 안에 내고, 매 라운드 동시에 한 줄씩 제출해요. 둘 다 내거나 1분이 지나면 결과가 함께 공개돼요(못 내면 그 라운드는 넘어가요). 먼저 맞힌 라운드가 빠른 사람이 이기고, 같은 라운드면 더 빨리 낸 사람이 이겨요. 상대 보드는 공개된 라운드까지만 보여요.</li>
+    <li><b>온라인 대결</b>: 서로 문제를 2분 안에 내고, 매 라운드 동시에 한 줄씩 제출해요. 둘 다 내거나 1분이 지나면 결과가 함께 공개돼요. 1분 안에 못 내면 입력한 칸은 그대로 두고 남은 칸을 자동으로 채워서 내요. 먼저 맞힌 라운드가 빠른 사람이 이기고, 같은 라운드면 더 빨리 낸 사람이 이겨요. 상대 보드는 공개된 라운드까지만 보여요.</li>
   </ul>
   <button class="cta" id="ovClose">닫기</button>`);
   $('ovClose').onclick = closeOv;
@@ -554,7 +554,7 @@ function onPresence(ch) {
 }
 
 /* ---------- 온라인: 라운드제 동시 제출 + 1분 제한 ---------- */
-const TURN_MS = 60000;
+const TURN_MS = 60000, SETUP_MS = 120000;
 let tickTimer = null;
 
 function freshOnline(round) {
@@ -565,7 +565,7 @@ function freshOnline(round) {
     cfg: ON.host ? { tries: S.tries } : ON.settings, winner: null, reason: '', cheat: false,
     rematch: [false, false], showing: false,
     k: 0, mySub: null, myRes: null, oppSub: null, oppC: null, future: {},
-    deadline: Date.now() + TURN_MS, roundAt: 0
+    deadline: Date.now() + SETUP_MS, roundAt: 0
   };
   names = me === 0 ? [ON.name, ON.opp.name] : [ON.opp.name, ON.name];
   startTick();
@@ -574,7 +574,7 @@ function beginOnline() {
   clearTimeout(ON.joinTimer);
   freshOnline(1);
   goGame();
-  toast(`${ON.opp.name}와 연결됐어요. 1분 안에 문제를 내세요`);
+  toast(`${ON.opp.name}와 연결됐어요. 2분 안에 문제를 내세요`);
   sendState();
 }
 const OPP = () => 1 - G.me;
@@ -590,9 +590,9 @@ function tick() {
     toast('시간이 지나 랜덤 수식으로 냈어요');
     onlineSecret(genAnswer());
   } else if (G.phase === 'play' && !G.mySub) {
-    toast('시간 초과! 이번 기회는 넘어가요');
-    G.boards[G.me].cur = '';
-    sendGuess('');
+    const typed = [...G.boards[G.me].cur].length;
+    toast(typed ? '시간 초과! 남은 칸을 자동으로 채워서 냈어요' : '시간 초과! 자동으로 채워서 냈어요');
+    sendGuess(autoFill());
   }
 }
 function paintTimer() {
@@ -603,10 +603,25 @@ function paintTimer() {
   const left = Math.max(0, G.deadline - Date.now());
   el.style.visibility = '';
   el.classList.toggle('low', left < 10000);
-  el.querySelector('i').style.width = `${left / TURN_MS * 100}%`;
+  el.querySelector('i').style.width = `${left / (G.phase === 'setup' ? SETUP_MS : TURN_MS) * 100}%`;
   el.querySelector('span').textContent = `${Math.ceil(left / 1000)}초`;
 }
 
+/* 시간 초과 시: 입력한 칸은 그대로, 나머지는 초록(그 자리) → 초록·노랑 문자 → 빨강 아닌 문자 순으로 채움 */
+function autoFill() {
+  const b = G.boards[G.me], cur = [...b.cur];
+  const greenAt = Array(LEN).fill(null), known = { g: new Set(), y: new Set(), r: new Set() };
+  b.rows.filter(r => !r.skip).forEach(r => [...r.g].forEach((ch, i) => {
+    known[r.c[i]].add(ch);
+    if (r.c[i] === 'g') greenAt[i] = ch;
+  }));
+  const good = [...new Set([...known.g, ...known.y])];
+  const notRed = [...CHARS].filter(ch => !known.r.has(ch) || good.includes(ch));
+  const pool = good.length ? good : notRed.length ? notRed : [...CHARS];
+  const pickOne = arr => arr[Math.floor(Math.random() * arr.length)];
+  for (let i = cur.length; i < LEN; i++) cur.push(greenAt[i] || pickOne(pool));
+  return cur.join('');
+}
 function onlineSecret(s) {
   G.mySecret = s; G.boards[OPP()].answer = s; G.myReady = true; G.setupCur = ''; G.deadline = null;
   send({ t: 'ready' });
@@ -752,7 +767,7 @@ function showOnlineResult() {
 }
 function maybeRematch() {
   if (G.rematch[0] && G.rematch[1]) {
-    closeOv(); freshOnline(G.round + 1); render(); toast('새 판 시작! 1분 안에 문제를 내세요');
+    closeOv(); freshOnline(G.round + 1); render(); toast('새 판 시작! 2분 안에 문제를 내세요');
   } else if (G.showing) showOnlineResult();
 }
 
@@ -770,7 +785,7 @@ function renderOnline(st, tn, bd, tl) {
   if (G.phase === 'setup') {
     if (!G.myReady) {
       tn.textContent = `${names[op]}에게 낼 수식을 입력하세요`;
-      bd.innerHTML = rowHtml(G.setupCur, null, { cur: true, mask: G.mask }) + `<p class="note" style="margin-top:10px">성립하는 수식만 낼 수 있어요 · ${T()}라운드 · 라운드마다 1분</p>`;
+      bd.innerHTML = rowHtml(G.setupCur, null, { cur: true, mask: G.mask }) + `<p class="note" style="margin-top:10px">성립하는 수식만 낼 수 있어요 · 2분 안에 내기 · 라운드마다 1분</p>`;
       tl.innerHTML = `<button id="maskBtn">${G.mask ? '보기' : '숨기기'}</button><button id="randBtn">랜덤 수식</button>`;
       $('randBtn').onclick = () => { G.setupCur = genAnswer(); G.mask = true; render(); toast('랜덤 수식을 넣었어요. 보기로 확인할 수 있어요'); };
     } else {
