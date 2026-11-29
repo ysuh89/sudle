@@ -385,7 +385,7 @@ function help() {
   <ul>
     <li>9칸짜리 수식을 맞혀요. 숫자 0–9와 <b>+ − × ÷ ^ =</b>를 쓰고 괄호는 없어요.</li>
     <li>정답은 등호가 하나 있는 성립하는 수식이에요. 예: <b>12×3+4=40</b>, <b>8+2=1+8+1</b></li>
-    <li>계산 순서: 지수 → 곱셈·나눗셈 → 덧셈·뺄셈. 지수는 오른쪽부터 계산해요 (2^3^2 = 2^9).</li>
+    <li>계산 순서는 일반 수학 규칙을 따라요.</li>
     <li>추측은 아무 9칸이나 입력할 수 있어요.</li>
     <li><span class="sw" style="background:var(--g)"></span>자리와 문자 모두 맞음 <span class="sw" style="background:var(--y);margin-left:8px"></span>다른 자리에 있음 <span class="sw" style="background:var(--r);margin-left:8px"></span>없음</li>
     <li>같은 문자가 여러 번 나오면 정답에 있는 개수만큼만 초록·노랑으로 표시돼요.</li>
