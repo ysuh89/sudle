@@ -104,6 +104,7 @@ function goGame() {
 }
 function goHome() {
   G = null; closeOv();
+  if (typeof leaveLobby === 'function') leaveLobby();
   screen('home');
   $('pad').style.display = 'none'; homeExtras();
 }
@@ -390,7 +391,7 @@ function help() {
     <li><span class="sw" style="background:var(--g)"></span>자리와 문자 모두 맞음 <span class="sw" style="background:var(--y);margin-left:8px"></span>다른 자리에 있음 <span class="sw" style="background:var(--r);margin-left:8px"></span>없음</li>
     <li>같은 문자가 여러 번 나오면 정답에 있는 개수만큼만 초록·노랑으로 표시돼요.</li>
     <li><b>오늘의 문제</b>: 매일 자정(한국 시간) 모두에게 같은 수식이 나와요. 8번.</li>
-    <li><b>온라인 대결</b>: 서로 문제를 2분 안에 내고, 매 라운드 동시에 한 줄씩 제출해요. 둘 다 내거나 1분이 지나면 결과가 함께 공개돼요. 1분 안에 못 내면 입력한 칸은 그대로 두고 남은 칸을 자동으로 채워서 내요. 먼저 맞힌 라운드가 빠른 사람이 이기고, 같은 라운드면 더 빨리 낸 사람이 이겨요. 상대 보드는 공개된 라운드까지만 보여요.</li>
+    <li><b>온라인 대결</b>: 랜덤 매칭으로 모르는 사람과 붙거나, 방을 만들어 친구를 초대해요. 서로 문제를 2분 안에 내고, 매 라운드 동시에 한 줄씩 제출해요. 둘 다 내거나 1분이 지나면 결과가 함께 공개돼요. 1분 안에 못 내면 입력한 칸은 그대로 두고 남은 칸을 자동으로 채워서 내요. 먼저 맞힌 라운드가 빠른 사람이 이기고, 같은 라운드면 더 빨리 낸 사람이 이겨요. 상대 보드는 공개된 라운드까지만 보여요.</li>
   </ul>
   <button class="cta" id="ovClose">닫기</button>`);
   $('ovClose').onclick = closeOv;
@@ -434,7 +435,17 @@ const SB_URL = 'https://jftjdzrhuxvqbxsnuxky.supabase.co';
 const SB_KEY = 'sb_publishable_nvYsR8i-ONL2Mhdk9sbF-w_iziMiSvd';
 const SB_SRC = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/dist/umd/supabase.js';
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-const ON = { client: null, ch: null, code: null, host: false, id: Math.random().toString(36).slice(2, 10), name: '', at: 0, opp: null, settings: null, joinTimer: null };
+const ON = { client: null, ch: null, code: null, host: false, id: Math.random().toString(36).slice(2, 10), name: '', at: 0, opp: null, settings: null, joinTimer: null,
+  lobby: null, lobbyReady: null, queued: false, qAt: 0, matched: false, qTimer: null };
+const MATCH_TRIES = 8;
+
+/* 닉네임 필터 (모르는 사람과 매칭되니 기본적인 욕설만 가림) */
+const BAD = ['시발', '씨발', '씨빨', 'ㅅㅂ', 'ㅆㅂ', '병신', 'ㅂㅅ', '븅신', '좆', 'ㅈ같', '존나', 'ㅈㄴ', '개새', '새끼', 'ㅅㄲ', '지랄', 'ㅈㄹ', '미친', '썅', '닥쳐', '애미', '애비', '느금', '니미', '섹스', 'fuck', 'shit', 'bitch', 'sex', 'dick', 'pussy', 'asshole'];
+const cleanName = n => {
+  const s = String(n || '').trim().slice(0, 8);
+  const flat = s.toLowerCase().replace(/[\s._\-*0-9]/g, '');
+  return !s ? '상대' : BAD.some(w => flat.includes(w)) ? '익명' : s;
+};
 
 function loadSb() {
   if (window.supabase) return Promise.resolve();
@@ -446,26 +457,33 @@ function loadSb() {
 }
 const newCode = () => Array.from({ length: 4 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
 const roomLink = code => `${SITE}#${code}`;
-const myName = () => (S.myName || '').trim() || '나';
+const myName = () => cleanName((S.myName || '').trim() || '나') === '익명' ? '익명' : ((S.myName || '').trim() || '나');
 
 function goLobby(prefill = '', auto = false) {
   G = null; closeOv(); screen('lobby'); $('pad').style.display = 'none';
   lobbyChoose(prefill);
   if (auto && prefill) joinRoom(prefill);
+  else watchLobby();
 }
 function lobbyChoose(prefill = '', err = '') {
   $('lobbyBody').innerHTML = `
     <div class="sec"><h3>내 이름</h3><div class="names one"><input id="myName" maxlength="8" value="${esc(myName())}" aria-label="내 이름"></div></div>
-    <button class="cta" id="mkRoom">방 만들기</button>
+    <button class="cta" id="randMatch">랜덤 매칭</button>
+    <p class="note" id="waitCount" style="margin:0 0 6px">대기 인원 확인 중</p>
+    <div class="sec"><h3>친구와 하기</h3>
+      <button class="ghost" id="mkRoom">방 만들기</button>
+    </div>
     <div class="sec"><h3>코드로 입장</h3>
       <div class="joinrow"><input id="codeIn" maxlength="4" autocomplete="off" autocapitalize="characters" placeholder="ABCD" value="${esc(prefill)}" aria-label="방 코드"><button class="ghost" id="joinBtn">입장</button></div>
     </div>
     ${err ? `<p class="err">${esc(err)}</p>` : ''}
-    <p class="note">방장 설정(${S.tries}라운드)으로 진행돼요. 매 라운드 둘이 동시에 제출하고, 둘 다 내거나 1분이 지나면 결과가 공개돼요.</p>`;
+    <p class="note">랜덤 매칭은 ${MATCH_TRIES}라운드, 방 만들기는 방장 설정(${S.tries}라운드)으로 진행돼요. 매 라운드 둘이 동시에 제출하고, 둘 다 내거나 1분이 지나면 결과가 공개돼요.</p>`;
   const saveName = () => { S.myName = $('myName').value.trim(); saveS(); };
   $('myName').onchange = saveName;
-  $('mkRoom').onclick = () => { saveName(); createRoom(); };
-  $('joinBtn').onclick = () => { saveName(); const c = $('codeIn').value.trim().toUpperCase(); if (!/^[A-Z0-9]{4}$/.test(c)) { toast('4자리 코드를 입력하세요'); return; } joinRoom(c); };
+  $('mkRoom').onclick = () => { saveName(); leaveLobby(); createRoom(); };
+  $('randMatch').onclick = () => { saveName(); startQueue(); };
+  paintWaitCount();
+  $('joinBtn').onclick = () => { saveName(); leaveLobby(); const c = $('codeIn').value.trim().toUpperCase(); if (!/^[A-Z0-9]{4}$/.test(c)) { toast('4자리 코드를 입력하세요'); return; } joinRoom(c); };
   $('codeIn').addEventListener('keydown', e => { if (e.key === 'Enter') $('joinBtn').click(); });
 }
 function lobbyWait(html) {
@@ -486,7 +504,7 @@ function showHostWait() {
 
 async function connect(code, host) {
   await leaveChannel();
-  ON.code = code; ON.host = host; ON.name = myName(); ON.at = Date.now(); ON.opp = null;
+  ON.code = code; ON.host = host; ON.name = cleanName(myName()); ON.at = Date.now(); ON.opp = null;
   try { await loadSb(); } catch { lobbyChoose(code, '온라인 기능을 불러오지 못했어요. 인터넷 연결을 확인해 주세요'); return; }
   if (!ON.client) ON.client = window.supabase.createClient(SB_URL, SB_KEY);
   const ch = ON.client.channel(`sudle-${code}`, { config: { broadcast: { self: false, ack: true }, presence: { key: ON.id } } });
@@ -496,18 +514,20 @@ async function connect(code, host) {
   ch.subscribe(async status => {
     if (ch !== ON.ch) return;
     if (status === 'SUBSCRIBED') {
-      await ch.track({ name: ON.name, host: ON.host, at: ON.at, tries: S.tries });
+      await ch.track({ name: ON.name, host: ON.host, at: ON.at, tries: ON.matched ? MATCH_TRIES : S.tries });
     } else if ((status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') && !G) {
-      leaveChannel(); lobbyChoose(code, '서버에 연결하지 못했어요. 잠시 후 다시 시도해 주세요');
+      leaveChannel(); lobbyChoose(ON.matched ? '' : code, '서버에 연결하지 못했어요. 잠시 후 다시 시도해 주세요'); watchLobby();
     }
   });
 }
 function createRoom() {
+  ON.matched = false;
   const code = newCode();
   ON.code = code; showHostWait();
   connect(code, true);
 }
 function joinRoom(code) {
+  ON.matched = false;
   lobbyWait(`<div class="roomcode">${[...code].map(c => `<div class="t">${esc(c)}</div>`).join('')}</div><p class="wait"><i></i>방에 연결하는 중</p>`);
   connect(code, false);
   clearTimeout(ON.joinTimer);
@@ -522,9 +542,85 @@ async function leaveChannel() {
 }
 function leaveOnline(toLobby) {
   if (G && G.mode === 'online') send({ t: 'bye' });
+  ON.matched = false; leaveLobby();
   setTimeout(leaveChannel, 150);
   if (location.hash) history.replaceState(null, '', location.pathname);
   if (toLobby) goLobby(); else goHome();
+}
+
+
+/* ---------- 랜덤 매칭: 대기실 채널에서 먼저 온 순서대로 둘씩 짝짓기 ---------- */
+async function watchLobby() {
+  try { await loadSb(); } catch { ON.lobbyFail = true; paintWaitCount(); return; }
+  if (!ON.client) ON.client = window.supabase.createClient(SB_URL, SB_KEY);
+  if (ON.lobby) { paintWaitCount(); return; }
+  const ch = ON.client.channel('sudle-lobby', { config: { presence: { key: ON.id } } });
+  ON.lobby = ch;
+  ON.lobbyFail = false;
+  ON.lobbyReady = new Promise(res => ch.subscribe(st => { if (st === 'SUBSCRIBED') { res(true); paintWaitCount(); } else if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') { ON.lobbyFail = true; paintWaitCount(); res(false); } }));
+  ch.on('presence', { event: 'sync' }, () => onLobbyPresence(ch));
+}
+function leaveLobby() {
+  clearInterval(ON.qTimer);
+  ON.queued = false; ON.qAt = 0;
+  const ch = ON.lobby; ON.lobby = null; ON.lobbyReady = null;
+  if (ch && ON.client) { try { ch.untrack?.(); } catch {} ON.client.removeChannel(ch).catch?.(() => {}); }
+}
+function queueList(ch) {
+  return Object.entries(ch.presenceState()).map(([id, arr]) => ({ id, ...(arr[0] || {}) }))
+    .filter(x => x.q).sort((a, b) => (a.at - b.at) || (a.id < b.id ? -1 : 1));
+}
+function paintWaitCount() {
+  const el = $('waitCount'); if (!el) return;
+  if (!ON.lobby || ON.lobbyFail) { el.textContent = ON.lobbyFail ? '대기 인원을 불러오지 못했어요' : '대기 인원 확인 중'; return; }
+  const n = queueList(ON.lobby).filter(x => x.id !== ON.id).length;
+  if (ON.queued) el.textContent = n ? `대기 중 ${n + 1}명` : '아직 다른 대기자가 없어요';
+  else el.textContent = n ? `지금 ${n}명이 상대를 기다리고 있어요` : '지금 기다리는 사람이 없어요. 먼저 기다리면 다음 사람과 바로 붙어요';
+}
+async function startQueue() {
+  await leaveChannel();
+  await watchLobby();
+  if (!ON.lobby || !(await ON.lobbyReady)) { lobbyChoose('', '서버에 연결하지 못했어요. 잠시 후 다시 시도해 주세요'); return; }
+  ON.queued = true; ON.matched = false;
+  if (!ON.qAt) ON.qAt = Date.now();
+  const t0 = Date.now();
+  $('lobbyBody').innerHTML = `<p class="wait" style="font-size:18px;margin:20px 0 6px"><i></i>상대를 찾는 중 <b id="qSec" style="font-family:'Chakra Petch',sans-serif">0초</b></p>
+    <p class="note" id="waitCount" style="margin:0"></p>
+    <p class="note" id="qHint" style="display:none">사람이 적은 시간이면 오래 걸릴 수 있어요. 친구에게 방 코드를 보내보세요.</p>
+    <button class="ghost" id="cancelQ" style="margin-top:18px">취소</button>`;
+  $('cancelQ').onclick = () => { leaveLobby(); lobbyChoose(); watchLobby(); };
+  clearInterval(ON.qTimer);
+  ON.qTimer = setInterval(() => {
+    const s = Math.floor((Date.now() - t0) / 1000);
+    const el = $('qSec'); if (el) el.textContent = `${s}초`;
+    const h = $('qHint'); if (h && s >= 40) h.style.display = '';
+  }, 1000);
+  await ON.lobby.track({ q: true, at: ON.qAt, name: cleanName(myName()) });
+  paintWaitCount();
+}
+function onLobbyPresence(ch) {
+  if (ch !== ON.lobby) return;
+  paintWaitCount();
+  if (!ON.queued) return;
+  const list = queueList(ch);
+  const i = list.findIndex(x => x.id === ON.id);
+  if (i < 0) return;
+  const j = i % 2 === 0 ? i + 1 : i - 1;
+  const p = list[j];
+  if (p) matchWith(p, i < j);
+}
+function matchWith(p, host) {
+  ON.queued = false; ON.matched = true;
+  clearInterval(ON.qTimer);
+  const code = 'M' + [ON.id, p.id].sort().join('');
+  const lobby = ON.lobby; ON.lobby = null; ON.lobbyReady = null;
+  if (lobby && ON.client) { try { lobby.untrack?.(); } catch {} ON.client.removeChannel(lobby).catch?.(() => {}); }
+  $('lobbyBody').innerHTML = `<p class="wait" style="font-size:18px;margin:20px 0 6px"><i></i>${esc(cleanName(p.name))}님과 연결하는 중</p>`;
+  connect(code, host);
+  clearTimeout(ON.joinTimer);
+  ON.joinTimer = setTimeout(() => {
+    if (!G && ON.matched) { leaveChannel(); toast('연결이 안 돼서 다시 찾을게요'); startQueue(); }
+  }, 8000);
 }
 
 function send(p) {
@@ -537,13 +633,13 @@ function onPresence(ch) {
   const list = Object.entries(ch.presenceState()).map(([id, arr]) => ({ id, ...(arr[0] || {}) }));
   const others = list.filter(x => x.id !== ON.id);
   const hosts = others.filter(x => x.host);
-  if (ON.host && hosts.length && !G) { createRoom(); return; } // 코드 충돌: 새 코드로
+  if (!ON.matched && ON.host && hosts.length && !G) { createRoom(); return; } // 코드 충돌: 새 코드로
   const guests = list.filter(x => !x.host).sort((a, b) => (a.at - b.at) || (a.id < b.id ? -1 : 1));
   if (!ON.host && guests[0] && guests[0].id !== ON.id && !G) { leaveChannel(); lobbyChoose(ON.code, '방이 가득 찼어요'); return; }
   const opp = ON.host ? guests.find(x => x.id !== ON.id) : hosts[0];
   const had = ON.opp;
   if (opp) {
-    ON.opp = { id: opp.id, name: opp.name || '상대' };
+    ON.opp = { id: opp.id, name: cleanName(opp.name) };
     if (!ON.host) ON.settings = { tries: +opp.tries || 8 };
     if (!G || G.mode !== 'online') beginOnline();
     else if (!had || !G.oppOnline) { G.oppOnline = true; if (had) toast('상대가 다시 연결됐어요'); render(); sendState(); }
@@ -562,7 +658,7 @@ function freshOnline(round) {
   G = {
     mode: 'online', me, round, phase: 'setup', setupCur: '', mask: true, mySecret: null, myReady: false, oppReady: false,
     boards: [newBoard(null), newBoard(null)], view: me, over: false, oppOnline: true,
-    cfg: ON.host ? { tries: S.tries } : ON.settings, winner: null, reason: '', cheat: false,
+    cfg: ON.matched ? { tries: MATCH_TRIES } : ON.host ? { tries: S.tries } : ON.settings, winner: null, reason: '', cheat: false,
     rematch: [false, false], showing: false,
     k: 0, mySub: null, myRes: null, oppSub: null, oppC: null, future: {},
     deadline: Date.now() + SETUP_MS, roundAt: 0
