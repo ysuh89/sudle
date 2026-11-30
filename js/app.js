@@ -394,18 +394,8 @@ function help() {
     <li><b>온라인 대결</b>: 랜덤 매칭으로 모르는 사람과 붙거나, 방을 만들어 친구를 초대해요. 서로 문제를 2분 안에 내고, 매 라운드 동시에 한 줄씩 제출해요. 둘 다 내거나 1분이 지나면 결과가 함께 공개돼요. 1분 안에 못 내면 입력한 칸은 그대로 두고 남은 칸을 자동으로 채워서 내요. 먼저 맞힌 라운드가 빠른 사람이 이기고, 같은 라운드면 더 빨리 낸 사람이 이겨요. 상대 보드는 공개된 라운드까지만 보여요.</li>
   </ul>
   <p class="note" style="margin:0 0 10px">버전 ${APP_VER}</p>
-  <button class="cta" id="ovClose">닫기</button>
-  <button class="ghost" id="dbgBtn" style="margin-top:8px">연결 로그</button>`);
+  <button class="cta" id="ovClose">닫기</button>`);
   $('ovClose').onclick = closeOv;
-  $('dbgBtn').onclick = showDbg;
-}
-
-function showDbg() {
-  openOv(`<h2>연결 로그</h2><p>버전 ${APP_VER} · 내 id ${ON.id.slice(0, 4)}</p>
-    <pre id="dbgLog" style="background:#0f0f13;border:1px solid var(--line);border-radius:12px;padding:10px;font-size:12px;line-height:1.45;max-height:50dvh;overflow:auto;white-space:pre-wrap;margin:0">${esc(DBG.join('\n') || '(아직 기록 없음)')}</pre>
-    <button class="cta" id="dbgCopy">복사</button><button class="ghost" id="dbgClose">닫기</button>`);
-  $('dbgCopy').onclick = async () => { try { await navigator.clipboard.writeText(`${APP_VER} ${ON.id}\n` + DBG.join('\n')); toast('로그를 복사했어요'); } catch { toast('복사가 안 돼요. 화면을 캡처해 주세요'); } };
-  $('dbgClose').onclick = closeOv;
 }
 
 /* ---------- 연결 ---------- */
@@ -450,7 +440,7 @@ const ON = { client: null, ch: null, code: null, host: false, id: Math.random().
   lobby: null, lobbyReady: null, queued: false, qAt: 0, matched: false, qTimer: null, hbTimer: null, hb: 0, peer: null, seen: {}, offers: new Map() };
 const MATCH_TRIES = 8;
 const PROTO = 2; // 매칭 프로토콜 버전: 다른 버전끼리는 짝짓지 않음
-const APP_VER = 'v14';
+const APP_VER = 'v15';
 /* 연결 진단 로그: 규칙(?) 창의 '연결 로그'에서 확인 */
 const DBG = [];
 const dbg = (...m) => {
@@ -951,7 +941,15 @@ function renderOnline(st, tn, bd, tl) {
   if (G.phase === 'setup') {
     if (!G.myReady) {
       tn.textContent = `${names[op]}에게 낼 수식을 입력하세요`;
-      bd.innerHTML = rowHtml(G.setupCur, null, { cur: true }) + `<p class="note" style="margin-top:10px">성립하는 수식만 낼 수 있어요 · 2분 안에 내기 · 라운드마다 1분</p>`;
+      let vcls = '', vmsg = '9칸을 채우면 성립하는지 바로 알려드려요';
+      if ([...G.setupCur].length === LEN) {
+        const chk = checkEquation(G.setupCur);
+        vcls = chk.ok ? 'vok' : 'vbad';
+        vmsg = chk.ok ? '✓ 성립하는 수식이에요. 입력을 누르면 제출돼요' : `✕ ${chk.reason}`;
+      }
+      bd.innerHTML = `<div class="${vcls}">${rowHtml(G.setupCur, null, { cur: true })}</div>
+        <p class="vmsg ${vcls}">${esc(vmsg)}</p>
+        <p class="note" style="margin-top:4px">2분 안에 내기 · 라운드마다 1분</p>`;
       tl.innerHTML = `<button id="randBtn">랜덤 수식</button>`;
       $('randBtn').onclick = () => { G.setupCur = genAnswer(); render(); };
     } else {

@@ -132,6 +132,11 @@ main{flex:1;overflow-y:auto;padding-bottom:8px}
 .timer.low i{background:var(--r)}
 .timer span{position:absolute;inset:0;display:grid;place-items:center;font:700 13px "Chakra Petch",sans-serif;color:var(--ink)}
 button.pill{min-height:36px;cursor:pointer}
+.vok .t.f{border-color:var(--g)}
+.vbad .t.f{border-color:var(--r)}
+.vmsg{text-align:center;font-size:15px;font-weight:600;color:var(--mute);margin:12px 0 0}
+p.vmsg.vok{color:#5fd08f}
+p.vmsg.vbad{color:#ff8a80}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 @media(max-height:680px){.k{height:44px}.t{border-radius:6px}}
 </style>
@@ -201,7 +206,7 @@ button.pill{min-height:36px;cursor:pointer}
 <div class="ov" id="ov"><div class="card" id="ovCard"></div></div>
 <div class="toast" id="toast" role="status"></div>
 
-<script src="js/logic.js?v=14"></script>
-<script src="js/app.js?v=14"></script>
+<script src="js/logic.js?v=15"></script>
+<script src="js/app.js?v=15"></script>
 </body>
 </html>
