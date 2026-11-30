@@ -1,5 +1,5 @@
 // 배포할 때마다 VERSION을 올리면 사용자 캐시가 갱신돼요.
-const VERSION = 'sudle-v9';
+const VERSION = 'sudle-v10';
 const SHELL = [
   './', './index.html', './js/logic.js', './js/app.js', './manifest.webmanifest',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'

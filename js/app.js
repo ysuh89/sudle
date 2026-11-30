@@ -507,7 +507,7 @@ async function connect(code, host) {
   ON.code = code; ON.host = host; ON.name = cleanName(myName()); ON.at = Date.now(); ON.opp = null;
   try { await loadSb(); } catch { lobbyChoose(code, '온라인 기능을 불러오지 못했어요. 인터넷 연결을 확인해 주세요'); return; }
   if (!ON.client) ON.client = window.supabase.createClient(SB_URL, SB_KEY);
-  const ch = ON.client.channel(`sudle-${code}`, { config: { broadcast: { self: false, ack: true }, presence: { key: ON.id } } });
+  const ch = ON.client.channel(`sudle-${code}`, { config: { broadcast: { self: false, ack: true }, presence: { key: ON.id, enabled: true } } });
   ON.ch = ch;
   ch.on('broadcast', { event: 'm' }, ({ payload }) => onMsg(payload));
   ch.on('presence', { event: 'sync' }, () => onPresence(ch));
@@ -554,11 +554,12 @@ async function watchLobby() {
   try { await loadSb(); } catch { ON.lobbyFail = true; paintWaitCount(); return; }
   if (!ON.client) ON.client = window.supabase.createClient(SB_URL, SB_KEY);
   if (ON.lobby) { paintWaitCount(); return; }
-  const ch = ON.client.channel('sudle-lobby', { config: { presence: { key: ON.id } } });
+  const ch = ON.client.channel('sudle-lobby', { config: { presence: { key: ON.id, enabled: true } } });
   ON.lobby = ch;
   ON.lobbyFail = false;
-  ON.lobbyReady = new Promise(res => ch.subscribe(st => { if (st === 'SUBSCRIBED') { res(true); paintWaitCount(); } else if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') { ON.lobbyFail = true; paintWaitCount(); res(false); } }));
+  // presence 핸들러는 subscribe 전에 등록해야 presence가 켜져요
   ch.on('presence', { event: 'sync' }, () => onLobbyPresence(ch));
+  ON.lobbyReady = new Promise(res => ch.subscribe(st => { if (st === 'SUBSCRIBED') { res(true); paintWaitCount(); } else if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') { ON.lobbyFail = true; paintWaitCount(); res(false); } }));
 }
 function leaveLobby() {
   clearInterval(ON.qTimer);
