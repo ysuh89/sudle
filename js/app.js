@@ -393,6 +393,7 @@ function help() {
     <li><b>오늘의 문제</b>: 매일 자정(한국 시간) 모두에게 같은 수식이 나와요. 8번.</li>
     <li><b>온라인 대결</b>: 랜덤 매칭으로 모르는 사람과 붙거나, 방을 만들어 친구를 초대해요. 서로 문제를 2분 안에 내고, 매 라운드 동시에 한 줄씩 제출해요. 둘 다 내거나 1분이 지나면 결과가 함께 공개돼요. 1분 안에 못 내면 입력한 칸은 그대로 두고 남은 칸을 자동으로 채워서 내요. 먼저 맞힌 라운드가 빠른 사람이 이기고, 같은 라운드면 더 빨리 낸 사람이 이겨요. 상대 보드는 공개된 라운드까지만 보여요.</li>
   </ul>
+  <p class="note" style="margin:0 0 10px">버전 ${APP_VER}</p>
   <button class="cta" id="ovClose">닫기</button>`);
   $('ovClose').onclick = closeOv;
 }
@@ -436,8 +437,10 @@ const SB_KEY = 'sb_publishable_nvYsR8i-ONL2Mhdk9sbF-w_iziMiSvd';
 const SB_SRC = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/dist/umd/supabase.js';
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const ON = { client: null, ch: null, code: null, host: false, id: Math.random().toString(36).slice(2, 10), name: '', at: 0, opp: null, settings: null, joinTimer: null,
-  lobby: null, lobbyReady: null, queued: false, qAt: 0, matched: false, qTimer: null };
+  lobby: null, lobbyReady: null, queued: false, qAt: 0, matched: false, qTimer: null, hbTimer: null, hb: 0, peer: null, seen: {}, offers: new Map() };
 const MATCH_TRIES = 8;
+const PROTO = 2; // 매칭 프로토콜 버전: 다른 버전끼리는 짝짓지 않음
+const APP_VER = 'v11';
 
 /* 닉네임 필터 (모르는 사람과 매칭되니 기본적인 욕설만 가림) */
 const BAD = ['시발', '씨발', '씨빨', 'ㅅㅂ', 'ㅆㅂ', '병신', 'ㅂㅅ', '븅신', '좆', 'ㅈ같', '존나', 'ㅈㄴ', '개새', '새끼', 'ㅅㄲ', '지랄', 'ㅈㄹ', '미친', '썅', '닥쳐', '애미', '애비', '느금', '니미', '섹스', 'fuck', 'shit', 'bitch', 'sex', 'dick', 'pussy', 'asshole'];
@@ -549,27 +552,41 @@ function leaveOnline(toLobby) {
 }
 
 
-/* ---------- 랜덤 매칭: 대기실 채널에서 먼저 온 순서대로 둘씩 짝짓기 ---------- */
+/* ---------- 랜덤 매칭 ----------
+   sudle-lobby 채널: Presence로 대기열, 4초마다 hb(심장박동)를 갱신하고 12초 넘게 안 바뀐 사람은 제외.
+   먼저 온 순서대로 둘씩 짝을 계산하고, 서로 'pair' 신호를 주고받아 양쪽이 확인됐을 때만 방으로 이동. */
+const HB_MS = 4000, STALE_MS = 12000;
 async function watchLobby() {
   try { await loadSb(); } catch { ON.lobbyFail = true; paintWaitCount(); return; }
   if (!ON.client) ON.client = window.supabase.createClient(SB_URL, SB_KEY);
   if (ON.lobby) { paintWaitCount(); return; }
-  const ch = ON.client.channel('sudle-lobby', { config: { presence: { key: ON.id, enabled: true } } });
-  ON.lobby = ch;
-  ON.lobbyFail = false;
-  // presence 핸들러는 subscribe 전에 등록해야 presence가 켜져요
+  const ch = ON.client.channel('sudle-lobby', { config: { broadcast: { self: false }, presence: { key: ON.id, enabled: true } } });
+  ON.lobby = ch; ON.lobbyFail = false; ON.seen = {}; ON.offers = new Map();
+  // 핸들러는 subscribe 전에 등록해야 presence가 켜져요
   ch.on('presence', { event: 'sync' }, () => onLobbyPresence(ch));
-  ON.lobbyReady = new Promise(res => ch.subscribe(st => { if (st === 'SUBSCRIBED') { res(true); paintWaitCount(); } else if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') { ON.lobbyFail = true; paintWaitCount(); res(false); } }));
+  ch.on('broadcast', { event: 'pair' }, ({ payload }) => {
+    if (ch !== ON.lobby || !payload || payload.to !== ON.id) return;
+    ON.offers.set(payload.from, Date.now());
+    evalMatch();
+  });
+  ON.lobbyReady = new Promise(res => ch.subscribe(st => {
+    if (st === 'SUBSCRIBED') { res(true); paintWaitCount(); }
+    else if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') { ON.lobbyFail = true; paintWaitCount(); res(false); }
+  }));
 }
 function leaveLobby() {
-  clearInterval(ON.qTimer);
+  clearInterval(ON.qTimer); clearInterval(ON.hbTimer);
   ON.queued = false; ON.qAt = 0;
   const ch = ON.lobby; ON.lobby = null; ON.lobbyReady = null;
   if (ch && ON.client) { try { ch.untrack?.(); } catch {} ON.client.removeChannel(ch).catch?.(() => {}); }
 }
+// 같은 사람의 presence가 여러 개 남아 있으면 hb가 가장 큰 최신 것을 씀
+const latestMeta = arr => (arr || []).reduce((m, x) => (!m || (x.hb || 0) > (m.hb || 0) ? x : m), null) || {};
 function queueList(ch) {
-  return Object.entries(ch.presenceState()).map(([id, arr]) => ({ id, ...(arr[0] || {}) }))
-    .filter(x => x.q).sort((a, b) => (a.at - b.at) || (a.id < b.id ? -1 : 1));
+  const now = Date.now();
+  return Object.entries(ch.presenceState()).map(([id, arr]) => ({ id, ...latestMeta(arr) }))
+    .filter(x => x.q && x.v === PROTO && (x.id === ON.id || (ON.seen[x.id] && now - ON.seen[x.id].t < STALE_MS)))
+    .sort((a, b) => (a.at - b.at) || (a.id < b.id ? -1 : 1));
 }
 function paintWaitCount() {
   const el = $('waitCount'); if (!el) return;
@@ -582,7 +599,7 @@ async function startQueue() {
   await leaveChannel();
   await watchLobby();
   if (!ON.lobby || !(await ON.lobbyReady)) { lobbyChoose('', '서버에 연결하지 못했어요. 잠시 후 다시 시도해 주세요'); return; }
-  ON.queued = true; ON.matched = false;
+  ON.queued = true; ON.matched = false; ON.peer = null;
   if (!ON.qAt) ON.qAt = Date.now();
   const t0 = Date.now();
   $('lobbyBody').innerHTML = `<p class="wait" style="font-size:18px;margin:20px 0 6px"><i></i>상대를 찾는 중 <b id="qSec" style="font-family:'Chakra Petch',sans-serif">0초</b></p>
@@ -596,32 +613,53 @@ async function startQueue() {
     const el = $('qSec'); if (el) el.textContent = `${s}초`;
     const h = $('qHint'); if (h && s >= 40) h.style.display = '';
   }, 1000);
-  await ON.lobby.track({ q: true, at: ON.qAt, name: cleanName(myName()) });
-  paintWaitCount();
+  ON.hb = 0;
+  const beat = () => {
+    if (!ON.queued || !ON.lobby) return;
+    ON.lobby.track({ q: true, v: PROTO, at: ON.qAt, hb: ++ON.hb, name: cleanName(myName()) });
+    paintWaitCount(); evalMatch();
+  };
+  clearInterval(ON.hbTimer);
+  ON.hbTimer = setInterval(beat, HB_MS);
+  beat();
 }
 function onLobbyPresence(ch) {
   if (ch !== ON.lobby) return;
+  const now = Date.now();
+  for (const [id, arr] of Object.entries(ch.presenceState())) {
+    const hb = latestMeta(arr).hb, prev = ON.seen[id];
+    if (!prev || prev.hb !== hb) ON.seen[id] = { hb, t: now };
+  }
   paintWaitCount();
-  if (!ON.queued) return;
-  const list = queueList(ch);
+  evalMatch();
+}
+function evalMatch() {
+  if (!ON.queued || !ON.lobby) return;
+  const list = queueList(ON.lobby);
   const i = list.findIndex(x => x.id === ON.id);
   if (i < 0) return;
   const j = i % 2 === 0 ? i + 1 : i - 1;
   const p = list[j];
-  if (p) matchWith(p, i < j);
+  if (!p) { ON.peer = null; return; }
+  if (ON.peer !== p.id) { ON.peer = p.id; }
+  ON.lobby.send({ type: 'broadcast', event: 'pair', payload: { from: ON.id, to: p.id } }).catch?.(() => {});
+  const t = ON.offers.get(p.id);
+  if (t && Date.now() - t < STALE_MS) matchWith(p, i < j);
 }
 function matchWith(p, host) {
-  ON.queued = false; ON.matched = true;
-  clearInterval(ON.qTimer);
+  // 상대가 확인 신호를 늦게 받을 수 있으니 한 번 더 보내고 대기실을 떠나요
+  try { ON.lobby?.send({ type: 'broadcast', event: 'pair', payload: { from: ON.id, to: p.id } }); } catch {}
+  ON.queued = false; ON.matched = true; ON.peer = p.id;
+  clearInterval(ON.qTimer); clearInterval(ON.hbTimer);
   const code = 'M' + [ON.id, p.id].sort().join('');
   const lobby = ON.lobby; ON.lobby = null; ON.lobbyReady = null;
-  if (lobby && ON.client) { try { lobby.untrack?.(); } catch {} ON.client.removeChannel(lobby).catch?.(() => {}); }
+  setTimeout(() => { if (lobby && ON.client) { try { lobby.untrack?.(); } catch {} ON.client.removeChannel(lobby).catch?.(() => {}); } }, 300);
   $('lobbyBody').innerHTML = `<p class="wait" style="font-size:18px;margin:20px 0 6px"><i></i>${esc(cleanName(p.name))}님과 연결하는 중</p>`;
   connect(code, host);
   clearTimeout(ON.joinTimer);
   ON.joinTimer = setTimeout(() => {
     if (!G && ON.matched) { leaveChannel(); toast('연결이 안 돼서 다시 찾을게요'); startQueue(); }
-  }, 8000);
+  }, 10000);
 }
 
 function send(p) {
@@ -925,6 +963,16 @@ window.addEventListener('pagehide', () => { if (ON.ch) { send({ t: 'bye' }); lea
 }
 
 if ('serviceWorker' in navigator && /github\.io$|^localhost$/.test(location.hostname)) {
-  navigator.serviceWorker.register('./sw.js').catch(() => {});
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloading = false;
+  // 새 버전이 설치되면 게임 중이 아닐 때 바로 새로고침해서 최신 코드로 맞춤
+  const tryReload = () => {
+    if (reloading) return;
+    if (G && !G.over) { setTimeout(tryReload, 3000); return; }
+    if (ON.queued || ON.ch) { setTimeout(tryReload, 3000); return; }
+    reloading = true; location.reload();
+  };
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) tryReload(); });
+  navigator.serviceWorker.register('./sw.js').then(r => { r.update?.(); }).catch(() => {});
 }
 }

@@ -36,7 +36,7 @@ npx serve .   # 또는 python3 -m http.server
 Supabase Realtime(Broadcast + Presence)만 쓰고 DB 테이블은 없어요.
 
 - 채널: `sudle-<방코드>` (랜덤 매칭은 `sudle-M<두 사람 id>`)
-- 랜덤 매칭: `sudle-lobby` 채널의 Presence로 대기열을 만들고, 먼저 온 순서대로 둘씩 짝지어요. 짝이 8초 안에 연결되지 않으면 다시 대기열로. 랜덤 매칭은 8라운드 고정
+- 랜덤 매칭: `sudle-lobby` 채널 Presence로 대기열. 4초마다 hb를 갱신하고 12초 넘게 안 바뀐 사람은 제외. 먼저 온 순서대로 둘씩 짝을 계산하고, 서로 `pair` 신호를 주고받아 양쪽이 확인됐을 때만 방으로 이동. 프로토콜 버전(`PROTO`)이 다르면 짝짓지 않음. 랜덤 매칭은 8라운드 고정
 - 닉네임은 기본 욕설 필터를 거쳐요 (걸리면 '익명')
 - 문제 내기 2분(넘기면 랜덤 수식)
 - 라운드제: 둘이 동시에 한 줄씩 제출, 둘 다 내거나 1분이 지나면 결과를 함께 공개 (시간 초과 시 입력한 칸은 유지, 남은 칸은 초록 자리 → 초록·노랑 문자 → 빨강 아닌 문자로 자동 채움)
@@ -47,3 +47,7 @@ Supabase Realtime(Broadcast + Presence)만 쓰고 DB 테이블은 없어요.
 - 게임이 끝나면 정답을 공개하고, 받은 판정이 정답과 맞는지 검증해요
 - 연결이 끊겼다 다시 붙으면 `state` 메시지로 진행 상황을 맞춰요 (새로고침하면 그 판은 사라져요)
 - `js/app.js`의 `SB_KEY`는 공개용 publishable 키예요. secret/service_role 키는 절대 넣지 마세요
+
+## 테스트
+
+`supabase-js`를 그대로 쓰고 Realtime 서버만 흉내 낸 Playwright 테스트로 매칭·대결을 확인했어요 (`routeWebSocket`으로 Phoenix vsn 2.0.0 프로토콜의 join/presence/broadcast만 구현).
