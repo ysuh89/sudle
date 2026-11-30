@@ -394,8 +394,18 @@ function help() {
     <li><b>온라인 대결</b>: 랜덤 매칭으로 모르는 사람과 붙거나, 방을 만들어 친구를 초대해요. 서로 문제를 2분 안에 내고, 매 라운드 동시에 한 줄씩 제출해요. 둘 다 내거나 1분이 지나면 결과가 함께 공개돼요. 1분 안에 못 내면 입력한 칸은 그대로 두고 남은 칸을 자동으로 채워서 내요. 먼저 맞힌 라운드가 빠른 사람이 이기고, 같은 라운드면 더 빨리 낸 사람이 이겨요. 상대 보드는 공개된 라운드까지만 보여요.</li>
   </ul>
   <p class="note" style="margin:0 0 10px">버전 ${APP_VER}</p>
-  <button class="cta" id="ovClose">닫기</button>`);
+  <button class="cta" id="ovClose">닫기</button>
+  <button class="ghost" id="dbgBtn" style="margin-top:8px">연결 로그</button>`);
   $('ovClose').onclick = closeOv;
+  $('dbgBtn').onclick = showDbg;
+}
+
+function showDbg() {
+  openOv(`<h2>연결 로그</h2><p>버전 ${APP_VER} · 내 id ${ON.id.slice(0, 4)}</p>
+    <pre id="dbgLog" style="background:#0f0f13;border:1px solid var(--line);border-radius:12px;padding:10px;font-size:12px;line-height:1.45;max-height:50dvh;overflow:auto;white-space:pre-wrap;margin:0">${esc(DBG.join('\n') || '(아직 기록 없음)')}</pre>
+    <button class="cta" id="dbgCopy">복사</button><button class="ghost" id="dbgClose">닫기</button>`);
+  $('dbgCopy').onclick = async () => { try { await navigator.clipboard.writeText(`${APP_VER} ${ON.id}\n` + DBG.join('\n')); toast('로그를 복사했어요'); } catch { toast('복사가 안 돼요. 화면을 캡처해 주세요'); } };
+  $('dbgClose').onclick = closeOv;
 }
 
 /* ---------- 연결 ---------- */
@@ -440,7 +450,15 @@ const ON = { client: null, ch: null, code: null, host: false, id: Math.random().
   lobby: null, lobbyReady: null, queued: false, qAt: 0, matched: false, qTimer: null, hbTimer: null, hb: 0, peer: null, seen: {}, offers: new Map() };
 const MATCH_TRIES = 8;
 const PROTO = 2; // 매칭 프로토콜 버전: 다른 버전끼리는 짝짓지 않음
-const APP_VER = 'v11';
+const APP_VER = 'v12';
+/* 연결 진단 로그: 규칙(?) 창의 '연결 로그'에서 확인 */
+const DBG = [];
+const dbg = (...m) => {
+  const t = new Date(); const ts = `${String(t.getMinutes()).padStart(2, '0')}:${String(t.getSeconds()).padStart(2, '0')}.${String(Math.floor(t.getMilliseconds() / 100))}`;
+  DBG.push(`${ts} ${m.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' ')}`);
+  if (DBG.length > 150) DBG.shift();
+  const el = document.getElementById('dbgLog'); if (el) el.textContent = DBG.join('\n');
+};
 
 /* 닉네임 필터 (모르는 사람과 매칭되니 기본적인 욕설만 가림) */
 const BAD = ['시발', '씨발', '씨빨', 'ㅅㅂ', 'ㅆㅂ', '병신', 'ㅂㅅ', '븅신', '좆', 'ㅈ같', '존나', 'ㅈㄴ', '개새', '새끼', 'ㅅㄲ', '지랄', 'ㅈㄹ', '미친', '썅', '닥쳐', '애미', '애비', '느금', '니미', '섹스', 'fuck', 'shit', 'bitch', 'sex', 'dick', 'pussy', 'asshole'];
@@ -514,10 +532,13 @@ async function connect(code, host) {
   ON.ch = ch;
   ch.on('broadcast', { event: 'm' }, ({ payload }) => onMsg(payload));
   ch.on('presence', { event: 'sync' }, () => onPresence(ch));
-  ch.subscribe(async status => {
+  dbg('room: subscribe', code.length > 6 ? code.slice(0, 6) + '…' : code, host ? '방장' : '참가');
+  ch.subscribe(async (status, err) => {
+    dbg('room status', status, err ? String(err.message || err) : '');
     if (ch !== ON.ch) return;
     if (status === 'SUBSCRIBED') {
-      await ch.track({ name: ON.name, host: ON.host, at: ON.at, tries: ON.matched ? MATCH_TRIES : S.tries });
+      const r = await ch.track({ name: ON.name, host: ON.host, at: ON.at, tries: ON.matched ? MATCH_TRIES : S.tries });
+      dbg('room track', r);
     } else if ((status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') && !G) {
       leaveChannel(); lobbyChoose(ON.matched ? '' : code, '서버에 연결하지 못했어요. 잠시 후 다시 시도해 주세요'); watchLobby();
     }
@@ -566,10 +587,13 @@ async function watchLobby() {
   ch.on('presence', { event: 'sync' }, () => onLobbyPresence(ch));
   ch.on('broadcast', { event: 'pair' }, ({ payload }) => {
     if (ch !== ON.lobby || !payload || payload.to !== ON.id) return;
+    if (!ON.offers.has(payload.from)) dbg('pair 받음 from', payload.from);
     ON.offers.set(payload.from, Date.now());
     evalMatch();
   });
-  ON.lobbyReady = new Promise(res => ch.subscribe(st => {
+  dbg('lobby: subscribe', 'me=' + ON.id);
+  ON.lobbyReady = new Promise(res => ch.subscribe((st, err) => {
+    dbg('lobby status', st, err ? String(err.message || err) : '');
     if (st === 'SUBSCRIBED') { res(true); paintWaitCount(); }
     else if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') { ON.lobbyFail = true; paintWaitCount(); res(false); }
   }));
@@ -616,7 +640,8 @@ async function startQueue() {
   ON.hb = 0;
   const beat = () => {
     if (!ON.queued || !ON.lobby) return;
-    ON.lobby.track({ q: true, v: PROTO, at: ON.qAt, hb: ++ON.hb, name: cleanName(myName()) });
+    const n = ++ON.hb;
+    ON.lobby.track({ q: true, v: PROTO, at: ON.qAt, hb: n, name: cleanName(myName()) }).then(r => { if (r !== 'ok' || n <= 2) dbg('lobby track', n, r); }, e => dbg('lobby track 오류', String(e)));
     paintWaitCount(); evalMatch();
   };
   clearInterval(ON.hbTimer);
@@ -626,10 +651,14 @@ async function startQueue() {
 function onLobbyPresence(ch) {
   if (ch !== ON.lobby) return;
   const now = Date.now();
+  const ids = [];
   for (const [id, arr] of Object.entries(ch.presenceState())) {
-    const hb = latestMeta(arr).hb, prev = ON.seen[id];
+    const m = latestMeta(arr), hb = m.hb, prev = ON.seen[id];
     if (!prev || prev.hb !== hb) ON.seen[id] = { hb, t: now };
+    ids.push(`${id === ON.id ? '나' : id.slice(0, 4)}${m.q ? '(대기,v' + m.v + ',hb' + hb + ')' : ''}`);
   }
+  const sig = ids.sort().join(' ');
+  if (sig.replace(/hb\d+/g, '') !== ON.lastSig) { ON.lastSig = sig.replace(/hb\d+/g, ''); dbg('lobby 접속자', sig || '(없음)'); }
   paintWaitCount();
   evalMatch();
 }
@@ -640,13 +669,14 @@ function evalMatch() {
   if (i < 0) return;
   const j = i % 2 === 0 ? i + 1 : i - 1;
   const p = list[j];
-  if (!p) { ON.peer = null; return; }
-  if (ON.peer !== p.id) { ON.peer = p.id; }
+  if (!p) { if (ON.peer) dbg('짝 없음'); ON.peer = null; return; }
+  if (ON.peer !== p.id) { ON.peer = p.id; dbg('짝 후보', p.id.slice(0, 4), i < j ? '(내가 방장)' : '(상대가 방장)', 'pair 보냄'); }
   ON.lobby.send({ type: 'broadcast', event: 'pair', payload: { from: ON.id, to: p.id } }).catch?.(() => {});
   const t = ON.offers.get(p.id);
   if (t && Date.now() - t < STALE_MS) matchWith(p, i < j);
 }
 function matchWith(p, host) {
+  dbg('매칭 확정', p.id.slice(0, 4), host ? '방장' : '참가');
   // 상대가 확인 신호를 늦게 받을 수 있으니 한 번 더 보내고 대기실을 떠나요
   try { ON.lobby?.send({ type: 'broadcast', event: 'pair', payload: { from: ON.id, to: p.id } }); } catch {}
   ON.queued = false; ON.matched = true; ON.peer = p.id;
@@ -658,7 +688,7 @@ function matchWith(p, host) {
   connect(code, host);
   clearTimeout(ON.joinTimer);
   ON.joinTimer = setTimeout(() => {
-    if (!G && ON.matched) { leaveChannel(); toast('연결이 안 돼서 다시 찾을게요'); startQueue(); }
+    if (!G && ON.matched) { dbg('방 연결 10초 초과 → 다시 대기'); leaveChannel(); toast('연결이 안 돼서 다시 찾을게요'); startQueue(); }
   }, 10000);
 }
 
@@ -670,6 +700,7 @@ function send(p) {
 function onPresence(ch) {
   if (ch !== ON.ch) return;
   const list = Object.entries(ch.presenceState()).map(([id, arr]) => ({ id, ...(arr[0] || {}) }));
+  dbg('room 접속자', list.map(x => `${x.id === ON.id ? '나' : x.id.slice(0, 4)}${x.host ? '(방장)' : ''}`).join(' ') || '(없음)');
   const others = list.filter(x => x.id !== ON.id);
   const hosts = others.filter(x => x.host);
   if (!ON.matched && ON.host && hosts.length && !G) { createRoom(); return; } // 코드 충돌: 새 코드로
