@@ -1,12 +1,17 @@
-// 배포할 때마다 VERSION을 올리면 사용자 캐시가 갱신돼요.
-const VERSION = 'sudle-v12';
+// 배포할 때마다 VERSION을 올려요.
+const VERSION = 'sudle-v13';
 const SHELL = [
   './', './index.html', './js/logic.js', './js/app.js', './manifest.webmanifest',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'
 ];
 
+// 설치할 때 브라우저 HTTP 캐시를 거치지 않고 서버에서 새로 받아 저장
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(
+    caches.open(VERSION)
+      .then(c => Promise.all(SHELL.map(u => fetch(new Request(u, { cache: 'reload' })).then(r => r.ok && c.put(u, r)))))
+      .then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener('activate', e => {
@@ -16,21 +21,32 @@ self.addEventListener('activate', e => {
   );
 });
 
-// 캐시를 먼저 보여주고 뒤에서 최신 파일로 갱신 (stale-while-revalidate)
+// 앱 파일: 네트워크 우선(항상 최신), 오프라인이면 저장본 사용
+// 폰트: 저장본 우선
 self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  const ok = url.origin === location.origin || /fonts\.(googleapis|gstatic)\.com$/.test(url.hostname);
-  if (!ok) return;
-  e.respondWith(
-    caches.open(VERSION).then(async cache => {
-      const hit = await cache.match(req, { ignoreSearch: url.origin === location.origin });
-      const net = fetch(req).then(res => {
-        if (res && (res.ok || res.type === 'opaque')) cache.put(req, res.clone());
+  if (url.origin === location.origin) {
+    e.respondWith((async () => {
+      const cache = await caches.open(VERSION);
+      try {
+        const res = await fetch(req, { cache: 'no-cache' });
+        if (res && res.ok) cache.put(req, res.clone());
         return res;
-      }).catch(() => hit);
-      return hit || net;
-    })
-  );
+      } catch {
+        return (await cache.match(req, { ignoreSearch: true })) || (await cache.match('./index.html')) || Response.error();
+      }
+    })());
+    return;
+  }
+  if (/fonts\.(googleapis|gstatic)\.com$/.test(url.hostname)) {
+    e.respondWith(caches.open(VERSION).then(async cache => {
+      const hit = await cache.match(req);
+      if (hit) return hit;
+      const res = await fetch(req);
+      if (res && (res.ok || res.type === 'opaque')) cache.put(req, res.clone());
+      return res;
+    }));
+  }
 });

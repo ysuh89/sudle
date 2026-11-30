@@ -450,7 +450,7 @@ const ON = { client: null, ch: null, code: null, host: false, id: Math.random().
   lobby: null, lobbyReady: null, queued: false, qAt: 0, matched: false, qTimer: null, hbTimer: null, hb: 0, peer: null, seen: {}, offers: new Map() };
 const MATCH_TRIES = 8;
 const PROTO = 2; // 매칭 프로토콜 버전: 다른 버전끼리는 짝짓지 않음
-const APP_VER = 'v12';
+const APP_VER = 'v13';
 /* 연결 진단 로그: 규칙(?) 창의 '연결 로그'에서 확인 */
 const DBG = [];
 const dbg = (...m) => {
