@@ -1,5 +1,5 @@
 // 배포할 때마다 VERSION을 올려요.
-const VERSION = 'sudle-v13';
+const VERSION = 'sudle-v14';
 const SHELL = [
   './', './index.html', './js/logic.js', './js/app.js', './manifest.webmanifest',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'

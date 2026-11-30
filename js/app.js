@@ -450,7 +450,7 @@ const ON = { client: null, ch: null, code: null, host: false, id: Math.random().
   lobby: null, lobbyReady: null, queued: false, qAt: 0, matched: false, qTimer: null, hbTimer: null, hb: 0, peer: null, seen: {}, offers: new Map() };
 const MATCH_TRIES = 8;
 const PROTO = 2; // 매칭 프로토콜 버전: 다른 버전끼리는 짝짓지 않음
-const APP_VER = 'v13';
+const APP_VER = 'v14';
 /* 연결 진단 로그: 규칙(?) 창의 '연결 로그'에서 확인 */
 const DBG = [];
 const dbg = (...m) => {
@@ -951,15 +951,13 @@ function renderOnline(st, tn, bd, tl) {
   if (G.phase === 'setup') {
     if (!G.myReady) {
       tn.textContent = `${names[op]}에게 낼 수식을 입력하세요`;
-      bd.innerHTML = rowHtml(G.setupCur, null, { cur: true, mask: G.mask }) + `<p class="note" style="margin-top:10px">성립하는 수식만 낼 수 있어요 · 2분 안에 내기 · 라운드마다 1분</p>`;
-      tl.innerHTML = `<button id="maskBtn">${G.mask ? '보기' : '숨기기'}</button><button id="randBtn">랜덤 수식</button>`;
-      $('randBtn').onclick = () => { G.setupCur = genAnswer(); G.mask = true; render(); toast('랜덤 수식을 넣었어요. 보기로 확인할 수 있어요'); };
+      bd.innerHTML = rowHtml(G.setupCur, null, { cur: true }) + `<p class="note" style="margin-top:10px">성립하는 수식만 낼 수 있어요 · 2분 안에 내기 · 라운드마다 1분</p>`;
+      tl.innerHTML = `<button id="randBtn">랜덤 수식</button>`;
+      $('randBtn').onclick = () => { G.setupCur = genAnswer(); render(); };
     } else {
       tn.textContent = '내가 낸 문제';
-      bd.innerHTML = rowHtml(G.mySecret, null, { mask: G.mask }) + `<p class="wait" style="margin-top:12px"><i></i>${esc(names[op])}가 문제를 내는 중</p>`;
-      tl.innerHTML = `<button id="maskBtn">${G.mask ? '보기' : '숨기기'}</button>`;
+      bd.innerHTML = rowHtml(G.mySecret, null, {}) + `<p class="wait" style="margin-top:12px"><i></i>${esc(names[op])}가 문제를 내는 중</p>`;
     }
-    $('maskBtn').onclick = () => { G.mask = !G.mask; render(); };
     paintKeys([]); paintTimer();
     return;
   }
